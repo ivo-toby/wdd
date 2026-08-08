@@ -351,7 +351,7 @@ $ wddctl next
   {"task": "TASK-001-token-types", "action": "run_review",
    "recordWith": "wddctl review record --task TASK-001-token-types --reviewer NAME --findings '[]'"},
   {"task": "TASK-003-client-retry", "action": "run_verification",
-   "recordWith": "wddctl verify record --task TASK-003-client-retry --status passed --command '...'"}]}
+   "recordWith": "wddctl verify record --task TASK-003-client-retry --run"}]}
 ```
 
 **Review finds a P1.** The reviewer reads the diff against the brief and

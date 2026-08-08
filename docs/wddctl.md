@@ -2780,7 +2780,7 @@ $ wddctl next --repo .
   "actions": [
     {
       "action": "run_verification",
-      "recordWith": "wddctl verify record --task TASK-001-greeting --status passed --command '<verification command>'",
+      "recordWith": "wddctl verify record --task TASK-001-greeting --run",
       "task": "TASK-001-greeting"
     }
   ],
