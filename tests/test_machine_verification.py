@@ -47,6 +47,7 @@ from wave_delivery.config import (
 )
 from wave_delivery.engine import task_gate
 from wave_delivery.errors import ValidationError
+from wave_delivery.finalize import finalize_next_actions, finalize_status
 from wave_delivery.git import integration_worktree_path
 from wave_delivery.schema import derived_phase
 from wave_delivery.store import StateStore
@@ -1143,12 +1144,13 @@ class VerifyRunTelemetryGateInertnessTests(unittest.TestCase):
     review/verification/handoff record keyed to the scope's base branch
     head), not any individual `task["verification"]`, and takes `state` plus
     a live repo (it calls `resolve_ref`), not a `(state, task)` pair the way
-    `task_gate` does. There is no task-level handoff gate to extend this
-    positive-control-then-telemetry shape onto; `finalize.py` also has no
-    verification `--run`/telemetry surface of its own to flip in the first
-    place (`record_final_verification` takes only `--status`/`--command` or
-    `--results`, never `--run`). Nothing here is "reachable at task level"
-    to extend to.
+    `task_gate` does. `finalize.py` DOES have its own verification
+    `--run`/telemetry surface -- `record_final_verification_run` (the
+    `finalize verify record --run` path) writes `telemetry: {"durationMs":
+    ...}` onto `state["finalize"]["verification"]` unconditionally, same as
+    the task-level `--run` path above. See
+    `VerifyRunTelemetryHandoffGateInertnessTests` below for the same
+    positive-control-then-telemetry shape applied to that surface.
     """
 
     def test_flipping_recorded_telemetry_does_not_change_the_merge_gate_outcome(self) -> None:
@@ -1188,6 +1190,127 @@ class VerifyRunTelemetryGateInertnessTests(unittest.TestCase):
             del stripped["tasks"]["T1"]["verification"]["telemetry"]
             gate_without = task_gate(stripped, stripped["tasks"]["T1"])
             self.assertEqual(gate_before, gate_without)
+
+
+class VerifyRunTelemetryHandoffGateInertnessTests(unittest.TestCase):
+    """AC-10 extended to the handoff gate (see the now-corrected docstring
+    on `VerifyRunTelemetryGateInertnessTests` above): `finalize.py`'s
+    `finalize_next_actions` picks the next finalize rung
+    (`final_verification` vs `prepare_handoff`) by reading
+    `state["finalize"]["verification"]["status"]` plus `headSha` freshness,
+    never `telemetry`. `record_final_verification_run` (`finalize verify
+    record --run`) is the write path that puts telemetry on that record --
+    this mirrors `VerifyRunTelemetryGateInertnessTests`'s
+    positive-control-then-telemetry structure one level up: first prove the
+    harness can detect a real change (flipping `status` moves the rung back
+    to `final_verification`), then show telemetry does not move it."""
+
+    def test_flipping_recorded_telemetry_does_not_change_the_handoff_gate_outcome(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, state = _run_to_finalize_v5(tmp)
+            assert (
+                _cli(
+                    state, "finalize", "review", "record", "--reviewer", "t",
+                    "--findings", "[]", "--repo", str(root),
+                )[0]
+                == 0
+            )
+            code, out = _cli(state, "finalize", "verify", "record", "--run", "--repo", str(root))
+            self.assertEqual(code, 0, out)
+
+            recorded = StateStore(Path(state)).read()
+            wdd_dir = Path(state).parent
+            self.assertIn("telemetry", recorded["finalize"]["verification"])
+
+            def rung(candidate: dict[str, Any]) -> str:
+                return finalize_next_actions(candidate, wdd_dir, str(root))["actions"][0]["action"]
+
+            rung_before = rung(recorded)
+            self.assertEqual(rung_before, "prepare_handoff")
+
+            # Positive control: the handoff gate DOES move when the evidence
+            # it actually keys off changes -- proves the harness below can
+            # detect a real difference, so telemetry's non-difference means
+            # something.
+            status_flipped = copy.deepcopy(recorded)
+            status_flipped["finalize"]["verification"]["status"] = "failed"
+            rung_on_status_flip = rung(status_flipped)
+            self.assertNotEqual(rung_before, rung_on_status_flip)
+            self.assertEqual(rung_on_status_flip, "final_verification")
+
+            flipped = copy.deepcopy(recorded)
+            flipped["finalize"]["verification"]["telemetry"] = {
+                "model": "a-completely-different-model",
+                "durationMs": 999999999,
+                "tokens": 123456,
+            }
+            self.assertEqual(rung_before, rung(flipped))
+
+            stripped = copy.deepcopy(recorded)
+            del stripped["finalize"]["verification"]["telemetry"]
+            self.assertEqual(rung_before, rung(stripped))
+
+
+class FinalizeStatusExecutionProvenanceTests(unittest.TestCase):
+    """P3 (final review): `schema.normalize_execution` existed and was unit
+    tested (schema.py's own docstring: "render/status can never see null")
+    but nothing on the actual status/render read surface ever called it --
+    `finalize.finalize_status` (the payload behind both `wddctl status` and
+    `wddctl finalize status` once a scope reaches finalize/delivered, per
+    cli.py) returned `state["finalize"]` verbatim, so a verification record
+    that predates `--run` -- or was never touched by it -- surfaced with no
+    `execution` key at all rather than the documented `"reported"` default.
+    This exercises both branches through the real CLI: a `--run` record
+    reads back as `"wddctl"`, an agent-reported `--status`/`--command`
+    record (which never writes the key) reads back as `"reported"`."""
+
+    def test_finalize_status_normalizes_execution_for_both_evidence_contracts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, state = _run_to_finalize_v5(tmp)
+            assert (
+                _cli(
+                    state, "finalize", "review", "record", "--reviewer", "t",
+                    "--findings", "[]", "--repo", str(root),
+                )[0]
+                == 0
+            )
+            code, out = _cli(state, "finalize", "verify", "record", "--run", "--repo", str(root))
+            self.assertEqual(code, 0, out)
+
+            recorded = StateStore(Path(state)).read()
+            # Positive control: the raw stored record really does carry the
+            # literal `--run` sets, so normalization below is provably doing
+            # something rather than coincidentally matching an already-equal
+            # value.
+            self.assertEqual(recorded["finalize"]["verification"]["execution"], "wddctl")
+            run_status = finalize_status(recorded)
+            self.assertEqual(run_status["finalize"]["verification"]["execution"], "wddctl")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root, state = _run_to_finalize_legacy_scope(tmp)
+            assert (
+                _cli(
+                    state, "finalize", "review", "record", "--reviewer", "t",
+                    "--findings", "[]", "--repo", str(root),
+                )[0]
+                == 0
+            )
+            code, out = _cli(
+                state, "finalize", "verify", "record", "--status", "passed",
+                "--command", "true", "--repo", str(root),
+            )
+            self.assertEqual(code, 0, out)
+
+            recorded = StateStore(Path(state)).read()
+            # Positive control: the reported contract genuinely never writes
+            # the key at all.
+            self.assertNotIn("execution", recorded["finalize"]["verification"])
+            reported_status = finalize_status(recorded)
+            self.assertEqual(
+                reported_status["finalize"]["verification"]["execution"], "reported"
+            )
 
 
 class ConfigDigestBackfillStabilityTests(unittest.TestCase):

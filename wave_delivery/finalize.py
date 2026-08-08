@@ -47,7 +47,7 @@ from .git import (
 from .github import create_pr, push_branch
 from .merge import _fetched_base_refs
 from .review import validate_findings
-from .schema import copied_state, derived_phase, new_setup_state
+from .schema import copied_state, derived_phase, new_setup_state, normalize_execution
 from .store import StateStore, atomic_write_text
 
 
@@ -234,7 +234,23 @@ def _blocking_severities(wdd_dir: Path, effective: dict[str, Any] | None = None)
 
 
 def finalize_status(state: dict[str, Any]) -> dict[str, Any]:
-    return {"phase": derived_phase(state), "finalize": state.get("finalize") or {}}
+    """The `wddctl status`/`wddctl finalize status` read surface for the
+    finalize phase: phase plus the raw `finalize` section, projected through
+    `normalize_execution` on `verification.execution` so a record's read-time
+    provenance (`"wddctl"` vs `"reported"`) is always visible here, never a
+    missing key (spec "Provenance on the evidence"; schema.py's
+    `normalize_execution` docstring: "render/status can never see null").
+    Copies rather than mutates `state["finalize"]` in place -- callers of
+    this function get a read-only projection, not a handle into live state.
+    """
+    finalize = dict(state.get("finalize") or {})
+    verification = finalize.get("verification")
+    if isinstance(verification, dict):
+        finalize["verification"] = {
+            **verification,
+            "execution": normalize_execution(verification.get("execution")),
+        }
+    return {"phase": derived_phase(state), "finalize": finalize}
 
 
 def record_final_review(

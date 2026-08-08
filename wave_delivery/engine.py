@@ -602,17 +602,29 @@ GATE_ACTIONS = {
 # Per action: (command to run right now, command that records the result of the
 # judgment work). Emitting these removes the translation step between what
 # `next` reports and what the caller must type.
+#
+# `run_verification` and `mark_merge_ready` both record via `verify record`
+# (machine-verification epic): the default `recordWith` is now the `--run`
+# form, which resolves the task's effective verification commands itself,
+# executes them in the task's worktree, and records exactly what it
+# observed -- no agent-typed status. The pre-filled-`passed` `--status`/
+# `--command` shape these two used to emit is exactly what this epic exists
+# to remove; that reported form still exists as a CLI fallback (`wddctl
+# verify record --task ID --status ... --command ...`) for a verification
+# command that genuinely cannot run on this machine, but `recordWith` no
+# longer hands it out as the default, pre-stamped-`passed` text. Same
+# discipline for `mark_merge_ready`, which reaches the `ready_to_merge` gate
+# only once verification has already passed once -- re-observing it via
+# `--run` rather than re-stamping `--status passed` costs nothing and never
+# lets a hand-edited or stale record ride through unverified.
 ACTION_COMMANDS: dict[str, tuple[str | None, str | None]] = {
     "start_task": ("start --task {task} --repo {repo}", None),
     "await_worker": (None, "submit --task {task} --repo {repo}"),
     "run_review": (None, "review record --task {task} --reviewer NAME --findings '[]'"),
     "assign_fix_writer": (None, "submit --task {task} --repo {repo}"),
-    "run_verification": (
-        None,
-        "verify record --task {task} --status passed --command '<verification command>'",
-    ),
+    "run_verification": (None, "verify record --task {task} --run"),
     "check_branch_freshness": ("freshness record --task {task} --repo {repo}", None),
-    "mark_merge_ready": (None, "verify record --task {task} --status passed"),
+    "mark_merge_ready": (None, "verify record --task {task} --run"),
     "merge_task": ("merge --task {task} --repo {repo}", None),
     "run_reconciliation": (None, "reconcile done"),
 }
