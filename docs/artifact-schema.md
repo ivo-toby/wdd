@@ -28,7 +28,7 @@ the `.wdd/` root:
     record.json                # the state record at archive time (see below)
     ...                         # the rest of the archived epic's own directory content
   dispatch/                 # wddctl-owned; transient scratch, gitignored, never committed
-  .gitignore                 # wddctl-owned; written by init/migrate, and re-ensured whenever dispatch/ is first created, to ignore dispatch/
+  .gitignore                 # wddctl-owned; written by init/migrate, and re-ensured whenever dispatch/ is first created, to ignore every machine-local transient (dispatch/, the .state.json.lock advisory lock, orphaned .*.tmp atomic-write temporaries, and migrate's state.json.v2.bak / constitution.md.pre-config backups)
 ```
 
 `VERSION` — the CLI's own version identity, unrelated to the schema
@@ -652,13 +652,15 @@ never both non-null at once.
 
 ## `.wdd/dispatch/`
 
-Transient scratch, `wddctl`-owned, **never committed** — `init` and
-`migrate --governance` write a `dispatch/` entry into `.wdd/.gitignore` for
-it, and `materialize_attempt`/`dispatch_task` re-ensure the same entry the
-moment `dispatch/` is first created (idempotent, content-preserving: it
-only ever appends the one line, never touches anything else already in the
-file) -- covering an install that predates the scratch dir and never runs
-`init`/`migrate --governance` again. `wddctl` never reads this directory
+Transient scratch, `wddctl`-owned, **never committed** — `init`, `migrate`,
+and `migrate --governance` write a `dispatch/` entry into `.wdd/.gitignore`
+for it (alongside the other machine-local transients: `.*.lock` for the
+state lock, `.*.tmp` for orphaned atomic-write temporaries, and the two
+migration backup filenames), and `materialize_attempt`/`dispatch_task`
+re-ensure the same entries the moment `dispatch/` is first created
+(idempotent, content-preserving: it only ever appends missing lines, never
+touches anything else already in the file) -- covering an install that
+predates the scratch dir and never runs `init`/`migrate` again. `wddctl` never reads this directory
 back into `state.json`; it exists purely as working storage for two related
 but distinct things, both keyed by sanitized task ID (`[A-Za-z0-9._-]`,
 anything else replaced with `_`):

@@ -34,7 +34,7 @@ from .git import (
     worktree_at,
     worktree_for,
 )
-from .handover import ensure_dispatch_gitignore
+from .handover import ensure_wdd_gitignore
 from .intake import intake_drift, intake_status
 from .schema import EPIC_SLUG_PATTERN, copied_state, new_setup_state
 from .store import StateStore, atomic_write_text
@@ -201,7 +201,7 @@ def init_repository(wdd_dir: Path | str, repo: Path | str) -> dict[str, Any]:
     # .wdd/dispatch/ is transient scratch (Global Constraints, phase-6b Task
     # 2): gitignored from the start so a fresh init never risks a worker's
     # dispatch log or attempt snapshot getting committed.
-    if ensure_dispatch_gitignore(wdd_dir):
+    if ensure_wdd_gitignore(wdd_dir):
         created.append(str(wdd_dir / ".gitignore"))
 
     # An in-repo worktrees.root (default ".worktrees") must never be
@@ -885,7 +885,7 @@ def migrate_governance(wdd_dir: Path | str) -> dict[str, Any]:
     save_config(wdd_dir, config)
     # A pre-split .wdd predates the dispatch/ scratch dir too; ensure the
     # gitignore entry the same way a fresh init would.
-    ensure_dispatch_gitignore(wdd_dir)
+    ensure_wdd_gitignore(wdd_dir)
     # Same for worktrees.root: `.wdd` lives directly at the repo root by
     # convention throughout this codebase (never relocated independently of
     # it), so wdd_dir.parent is the repo root here too.

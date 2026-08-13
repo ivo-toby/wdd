@@ -32,7 +32,21 @@ from .store import StateStore, atomic_write_text
 # replaced rather than trusted verbatim.
 _UNSAFE_FILENAME_CHARS = re.compile(r"[^A-Za-z0-9._-]")
 
-_DISPATCH_GITIGNORE_ENTRY = "dispatch/"
+# Everything wddctl itself writes under .wdd/ that is machine-local or
+# transient rather than durable shared state, so a teammate's `git add .wdd`
+# can never commit it: the dispatch scratch dir; StateStore's advisory lock
+# (`.state.json.lock` -- present for the duration of any governed command and
+# left behind by a crash; a committed lock reads as "held by another host"
+# on every other clone); an `atomic_write_text` temporary orphaned by a hard
+# kill; and the safety copies `migrate` / `migrate --governance` leave beside
+# the files they rewrite.
+_WDD_GITIGNORE_ENTRIES = (
+    "dispatch/",
+    ".*.lock",
+    ".*.tmp",
+    "state.json.v2.bak",
+    "constitution.md.pre-config",
+)
 
 _ATTEMPT_DIR_MODE = 0o700
 _ATTEMPT_FILE_MODE = 0o400
@@ -51,23 +65,28 @@ def _sanitize_task_id_for_filename(task_id: str) -> str:
     return sanitized
 
 
-def ensure_dispatch_gitignore(wdd_dir: Path | str) -> bool:
-    """Ensure `.wdd/.gitignore` ignores the transient `dispatch/` scratch dir.
+def ensure_wdd_gitignore(wdd_dir: Path | str) -> bool:
+    """Ensure `.wdd/.gitignore` ignores every wddctl-owned transient file.
 
-    Idempotent and content-preserving: called by both `init` and
-    `migrate --governance` (Global Constraints), neither of which should
-    duplicate the entry or clobber a `.gitignore` a user already edited.
-    Returns True when the file was created or the entry was appended.
+    Covers `_WDD_GITIGNORE_ENTRIES` (dispatch scratch, state lock, atomic-write
+    temporaries, migration backups). Idempotent and content-preserving: called
+    by `init`, `migrate`, and `migrate --governance` (Global Constraints), and
+    re-ensured when `dispatch/` is first created -- none of which should
+    duplicate an entry or clobber a `.gitignore` a user already edited; only
+    missing entries are appended. Returns True when the file was created or
+    any entry was appended.
     """
     wdd_dir = Path(wdd_dir)
     gitignore = wdd_dir / ".gitignore"
     existing = gitignore.read_text(encoding="utf-8") if gitignore.exists() else ""
-    if _DISPATCH_GITIGNORE_ENTRY in existing.splitlines():
+    present = set(existing.splitlines())
+    missing = [entry for entry in _WDD_GITIGNORE_ENTRIES if entry not in present]
+    if not missing:
         return False
     content = existing
     if content and not content.endswith("\n"):
         content += "\n"
-    content += _DISPATCH_GITIGNORE_ENTRY + "\n"
+    content += "\n".join(missing) + "\n"
     atomic_write_text(gitignore, content)
     return True
 
@@ -169,7 +188,7 @@ def materialize_attempt(
     # before it once config.json already exists. Ensuring it here, at the
     # point dispatch/ actually starts existing, is idempotent and
     # content-preserving either way.
-    ensure_dispatch_gitignore(wdd_resolved)
+    ensure_wdd_gitignore(wdd_resolved)
 
     sanitized = _sanitize_task_id_for_filename(task_id)
     attempt = _next_attempt_number(dispatch_dir, sanitized)

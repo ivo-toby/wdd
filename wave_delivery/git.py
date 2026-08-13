@@ -208,7 +208,7 @@ def ensure_worktrees_gitignore(repo: Path, worktrees_root: str | Path | None) ->
     out-of-repo default needs no gitignore entry) or resolves outside the
     repository (an absolute path elsewhere on disk) -- there is nothing
     inside the working tree to ignore in either case. Idempotent and
-    content-preserving, mirroring ``handover.ensure_dispatch_gitignore``'s
+    content-preserving, mirroring ``handover.ensure_wdd_gitignore``'s
     precedent for `.wdd/.gitignore`, but at the repository root and keyed off
     the resolved root's path relative to the repo rather than a fixed string.
     """

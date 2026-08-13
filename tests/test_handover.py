@@ -23,7 +23,7 @@ from wave_delivery.config import default_config, load_config, save_config, set_v
 from wave_delivery.engine import bounded_next_actions
 from wave_delivery.errors import IllegalTransition, ValidationError
 from wave_delivery.handover import (
-    ensure_dispatch_gitignore,
+    ensure_wdd_gitignore,
     inputs_status,
     materialize_attempt,
     record_attempt,
@@ -449,19 +449,32 @@ def _apply_v5_scope(
     assert code == 0, out
 
 
-class DispatchGitignoreTest(unittest.TestCase):
-    """Global Constraints: .wdd/dispatch/ is transient scratch, gitignored by
-    both init and migrate --governance."""
+_TRANSIENT_GITIGNORE_ENTRIES = [
+    "dispatch/",
+    ".*.lock",
+    ".*.tmp",
+    "state.json.v2.bak",
+    "constitution.md.pre-config",
+]
 
-    def test_init_writes_dispatch_gitignore_entry(self) -> None:
+
+class DispatchGitignoreTest(unittest.TestCase):
+    """Global Constraints: everything wddctl writes under .wdd/ that is
+    machine-local (dispatch scratch, the state lock, atomic-write temporaries,
+    migration backups) is gitignored by both init and migrate --governance —
+    durable .wdd/ state stays committed, but a teammate's `git add .wdd` must
+    never pick up another machine's lock or scratch."""
+
+    def test_init_writes_transient_gitignore_entries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = _git_repo(tmp)
             wdd = root / ".wdd"
             init_repository(wdd, root)
-            gitignore = (wdd / ".gitignore").read_text(encoding="utf-8")
-            self.assertIn("dispatch/", gitignore.splitlines())
+            lines = (wdd / ".gitignore").read_text(encoding="utf-8").splitlines()
+            for entry in _TRANSIENT_GITIGNORE_ENTRIES:
+                self.assertIn(entry, lines)
 
-    def test_migrate_governance_writes_dispatch_gitignore_entry(self) -> None:
+    def test_migrate_governance_writes_transient_gitignore_entries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = _git_repo(tmp)
             wdd = root / ".wdd"
@@ -470,22 +483,34 @@ class DispatchGitignoreTest(unittest.TestCase):
             StateStore(wdd / "state.json").write(state)
             result = migrate_governance(wdd)
             self.assertTrue(result["migrated"])
-            gitignore = (wdd / ".gitignore").read_text(encoding="utf-8")
-            self.assertIn("dispatch/", gitignore.splitlines())
+            lines = (wdd / ".gitignore").read_text(encoding="utf-8").splitlines()
+            for entry in _TRANSIENT_GITIGNORE_ENTRIES:
+                self.assertIn(entry, lines)
 
-    def test_ensure_dispatch_gitignore_is_idempotent_and_preserves_content(self) -> None:
+    def test_ensure_wdd_gitignore_is_idempotent_and_preserves_content(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             wdd = Path(tmp) / ".wdd"
             wdd.mkdir()
             (wdd / ".gitignore").write_text("state.json\n", encoding="utf-8")
-            self.assertTrue(ensure_dispatch_gitignore(wdd))
-            self.assertFalse(ensure_dispatch_gitignore(wdd))
+            self.assertTrue(ensure_wdd_gitignore(wdd))
+            self.assertFalse(ensure_wdd_gitignore(wdd))
             lines = (wdd / ".gitignore").read_text(encoding="utf-8").splitlines()
-            self.assertEqual(lines, ["state.json", "dispatch/"])
+            self.assertEqual(lines, ["state.json"] + _TRANSIENT_GITIGNORE_ENTRIES)
+
+    def test_ensure_wdd_gitignore_appends_only_missing_entries(self) -> None:
+        """An install whose .gitignore already has the historical dispatch/
+        entry gains only the newer transient entries, exactly once."""
+        with tempfile.TemporaryDirectory() as tmp:
+            wdd = Path(tmp) / ".wdd"
+            wdd.mkdir()
+            (wdd / ".gitignore").write_text("dispatch/\n", encoding="utf-8")
+            self.assertTrue(ensure_wdd_gitignore(wdd))
+            lines = (wdd / ".gitignore").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines, _TRANSIENT_GITIGNORE_ENTRIES)
 
     def test_start_ensures_dispatch_gitignore_even_when_missing(self) -> None:
         """I2 regression: `migrate_governance` early-returns ("config.json
-        already exists") before its own `ensure_dispatch_gitignore` call, so
+        already exists") before its own `ensure_wdd_gitignore` call, so
         an existing install whose .gitignore never got the dispatch/ entry
         (via `wddctl migrate`'s schema path, or any other reason it went
         missing) never reaches it that way. The entry must also be ensured
