@@ -790,6 +790,12 @@ class MigrationTests(BaseTest):
         path.write_text(json.dumps(self.v2_state()), encoding="utf-8")
         result = apply_migration(path)
         self.assertTrue(Path(result["backup"]).exists())
+        # The backup (and the lock/tmp files this very command creates) are
+        # machine-local; migrate must ensure the transient-file gitignore the
+        # same way init does, since a migrated install may predate it.
+        gitignore = (self.root / ".gitignore").read_text(encoding="utf-8").splitlines()
+        self.assertIn("state.json.v2.bak", gitignore)
+        self.assertIn(".*.lock", gitignore)
 
         migrated = StateStore(path).read()
         self.assertEqual(migrated["schemaVersion"], SCHEMA_VERSION)

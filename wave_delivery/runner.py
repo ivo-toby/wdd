@@ -38,7 +38,7 @@ from typing import Any
 from .engine import apply_mutation, utc_now
 from .errors import IllegalTransition, ValidationError
 from .git import require_repository, worktree_for
-from .handover import ensure_dispatch_gitignore, materialize_attempt
+from .handover import ensure_wdd_gitignore, materialize_attempt
 from .review import REVIEW_RESULT_KIND, evidence_shas, normalize_review_results
 from .schema import copied_state
 from .store import StateStore, atomic_write_text
@@ -536,10 +536,10 @@ def dispatch_task(
     os.chmod(dispatch_dir, _DISPATCH_DIR_MODE)
     # Same rationale as handover.py's materialize_attempt: an existing
     # install that predates dispatch/ never reaches migrate_governance's
-    # ensure_dispatch_gitignore call (it early-returns once config.json
+    # ensure_wdd_gitignore call (it early-returns once config.json
     # already exists), so this is ensured at the point dispatch/ actually
     # starts existing instead. Idempotent, content-preserving.
-    ensure_dispatch_gitignore(wdd_dir)
+    ensure_wdd_gitignore(wdd_dir)
     sanitized = _sanitize_task_id_for_filename(task_id)
     attempt = _next_log_attempt(dispatch_dir, sanitized, role)
     base_name = f"{sanitized}-{role}-{attempt}"

@@ -97,7 +97,11 @@ Every mutating command accepts `--expected-revision N` and
 The state lock records the holding pid and host. A lock whose pid is no
 longer running on this host is reclaimed automatically, so a crash inside
 the lock does not freeze the scope; a live holder is never stolen from, and
-releasing only ever removes the lock this process actually took.
+releasing only ever removes the lock this process actually took. The lock
+file (`.wdd/.state.json.lock`) is machine-local and gitignored via the
+`wddctl`-owned `.wdd/.gitignore` — it must never be committed: on any other
+clone it would read as a lock held by a foreign host, which is exactly the
+kind a holder-is-gone check refuses to reclaim.
 
 ## Commands
 
@@ -2529,8 +2533,11 @@ The packet differs by `--role`:
   `wddctl review collect --result <path>`.
 
 **Log policy** (`.wdd/dispatch/`, spec §6): transient scratch, never
-committed — `init` and `migrate --governance` write a `.wdd/.gitignore`
-entry for `dispatch/`, and `start`/`dispatch` ensure the same entry again the
+committed — `init`, `migrate`, and `migrate --governance` write a
+`.wdd/.gitignore` entry for `dispatch/` (alongside entries for the other
+machine-local transients: the `.state.json.lock` advisory lock, orphaned
+`.*.tmp` atomic-write temporaries, and the migration backups), and
+`start`/`dispatch` ensure the same entries again the
 moment they first create the directory (idempotent, content-preserving),
 covering an existing install that predates the scratch dir. The directory is
 `0700`. Attempt snapshot files inside it are `0400` (read-only — see `start`

@@ -39,7 +39,7 @@ from .config import (
 )
 from .errors import ValidationError
 from .finalize import _final_verification_projection_digest
-from .handover import _sanitize_task_id_for_filename
+from .handover import _sanitize_task_id_for_filename, ensure_wdd_gitignore
 from .schema import SCHEMA_VERSION, EPIC_SLUG_PATTERN, validate_state
 from .store import StateStore, atomic_write_text
 
@@ -593,6 +593,11 @@ def apply_migration(path: Path | str, *, review_policy: str = "always") -> dict[
 
         backup = path.with_suffix(path.suffix + ".v2.bak")
         shutil.copy2(path, backup)
+        # The backup just written (and the lock file held right now) are
+        # machine-local; a migrated install may predate some or all of the
+        # transient-file entries `init` scaffolds, so re-ensure them at the
+        # moment this path creates one of those very files.
+        ensure_wdd_gitignore(wdd_dir)
         atomic_write_text(path, json.dumps(migrated, indent=2, sort_keys=True) + "\n")
     return {
         "state": str(path),
