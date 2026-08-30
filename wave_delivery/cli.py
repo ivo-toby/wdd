@@ -17,6 +17,7 @@ from typing import Any
 from .config import (
     check_ratifiable,
     config_path,
+    default_config,
     derive_effective,
     epic_config_drift,
     get_value,
@@ -1287,6 +1288,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             models = config["models"] if config else None
             mode = merge_settings(state, config)["mode"]
+            max_blocking_rounds = (
+                config["review"].get("maxBlockingRounds", 3) if config else 3
+            )
             result = bounded_next_actions(
                 state,
                 max_bytes=args.max_bytes,
@@ -1294,6 +1298,7 @@ def main(argv: list[str] | None = None) -> int:
                 repo=str(args.repo),
                 models=models,
                 mode=mode,
+                max_blocking_rounds=max_blocking_rounds,
             )
             _apply_execution_drift(
                 result, state, store.path.parent, state_path=_state_option(args)
@@ -1307,8 +1312,19 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "render":
             state = store.read()
+            config = (
+                load_layers(store.path.parent, state.get("epic"))["effective"]
+                if config_path(store.path.parent).exists()
+                else None
+            )
             render_to_path(
-                state, args.output, state_path=_state_option(args), repo=str(args.repo)
+                state,
+                args.output,
+                state_path=_state_option(args),
+                repo=str(args.repo),
+                max_blocking_rounds=(
+                    config["review"].get("maxBlockingRounds", 3) if config else 3
+                ),
             )
             _print_json({"rendered": str(args.output), "revision": state["revision"]})
             return 0
@@ -2070,7 +2086,11 @@ def main(argv: list[str] | None = None) -> int:
                     return 0
             config = load_config(wdd_dir)
             if args.config_command == "get":
-                _print_json(get_value(config, args.path))
+                try:
+                    value = get_value(config, args.path)
+                except ValidationError:
+                    value = get_value(default_config(), args.path)
+                _print_json(value)
                 return 0
             if args.config_command == "show":
                 _print_json(config)

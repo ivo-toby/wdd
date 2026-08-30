@@ -342,6 +342,8 @@ def transition(
         outcome = "blocking" if any(
             finding.get("severity") in {"P1", "P2"} for finding in findings
         ) else "passed"
+        if outcome == "blocking":
+            task["blockingReviewRounds"] = task.get("blockingReviewRounds", 0) + 1
         task["review"] = {
             "baseSha": base_sha,
             "headSha": head_sha,
@@ -745,7 +747,7 @@ def decorate_actions(
 
 
 def next_actions(
-    state: dict[str, Any], *, max_actions: int | None = 8
+    state: dict[str, Any], *, max_actions: int | None = 8, max_blocking_rounds: int = 3
 ) -> dict[str, Any]:
     """Return a bounded, machine-readable action queue without mutating state."""
     blockers: list[dict[str, Any]] = []
@@ -788,7 +790,23 @@ def next_actions(
             actions.append({"task": task_id, "action": "start_task"})
             projected["tasks"][task_id]["status"] = "in_progress"
             continue
-        action = GATE_ACTIONS.get(task_gate(state, task))
+        gate = task_gate(state, task)
+        if gate == "needs_fixes" and task.get("blockingReviewRounds", 0) >= max_blocking_rounds:
+            blockers.append(
+                {
+                    "task": task_id,
+                    "code": "review_limit_reached",
+                    "rounds": task["blockingReviewRounds"],
+                    "limit": max_blocking_rounds,
+                    "message": (
+                        f"{task['blockingReviewRounds']} blocking review rounds reached the "
+                        f"configured limit of {max_blocking_rounds}; require a human decision "
+                        "before assigning another fix writer"
+                    ),
+                }
+            )
+            continue
+        action = GATE_ACTIONS.get(gate)
         if action:
             actions.append({"task": task_id, "action": action})
     return {
@@ -807,6 +825,7 @@ def bounded_next_actions(
     repo: str = ".",
     models: dict[str, Any] | None = None,
     mode: str = "controller",
+    max_blocking_rounds: int = 3,
 ) -> dict[str, Any]:
     """Keep default next-action output small enough for an agent prompt.
 
@@ -816,7 +835,9 @@ def bounded_next_actions(
     under the same budget.
     """
     limit = 8
-    full_result = next_actions(state, max_actions=None)
+    full_result = next_actions(
+        state, max_actions=None, max_blocking_rounds=max_blocking_rounds
+    )
     task_risk = {task_id: task.get("risk") for task_id, task in state["tasks"].items()}
     task_ref = {task_id: human_reference(task) for task_id, task in state["tasks"].items()}
     task_overrides = {
@@ -824,7 +845,9 @@ def bounded_next_actions(
         for task_id, task in state["tasks"].items()
     }
     while limit >= 0:
-        result = next_actions(state, max_actions=limit)
+        result = next_actions(
+            state, max_actions=limit, max_blocking_rounds=max_blocking_rounds
+        )
         result["blockers"] = full_result["blockers"][:limit]
         result["truncated"] = (
             len(result["actions"]) < len(full_result["actions"])
@@ -881,7 +904,11 @@ def admission_schedule(state: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def render_controller_state(
-    state: dict[str, Any], *, state_path: str | None = None, repo: str = "."
+    state: dict[str, Any],
+    *,
+    state_path: str | None = None,
+    repo: str = ".",
+    max_blocking_rounds: int = 3,
 ) -> str:
     summary = status_summary(state)
     lines = [
@@ -904,7 +931,12 @@ def render_controller_state(
         lines.append(f"| {task['id']} | {task['status']} | {task['gate']} |")
     if not summary["activeTasks"]:
         lines.append("| None | - | - |")
-    next_step = bounded_next_actions(state, state_path=state_path, repo=repo)
+    next_step = bounded_next_actions(
+        state,
+        state_path=state_path,
+        repo=repo,
+        max_blocking_rounds=max_blocking_rounds,
+    )
     lines.extend(["", "## Next Actions", ""])
     for action in next_step["actions"]:
         lines.append(f"- `{action['action']}` — {action['task']}")
@@ -921,9 +953,19 @@ def render_controller_state(
 
 
 def render_to_path(
-    state: dict[str, Any], output: str, *, state_path: str | None = None, repo: str = "."
+    state: dict[str, Any],
+    output: str,
+    *,
+    state_path: str | None = None,
+    repo: str = ".",
+    max_blocking_rounds: int = 3,
 ) -> None:
     atomic_write_text(
         output,
-        render_controller_state(deepcopy(state), state_path=state_path, repo=repo),
+        render_controller_state(
+            deepcopy(state),
+            state_path=state_path,
+            repo=repo,
+            max_blocking_rounds=max_blocking_rounds,
+        ),
     )

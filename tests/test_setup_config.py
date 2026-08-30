@@ -12,6 +12,8 @@ from wave_delivery.cli import main
 from wave_delivery.config import (
     check_ratifiable,
     default_config,
+    effective_config_digest,
+    epic_config_drift,
     get_value,
     governance_drift,
     governance_fingerprint,
@@ -68,6 +70,32 @@ class ConfigValidationTest(unittest.TestCase):
 
     def test_default_config_has_in_repo_worktrees_root(self) -> None:
         self.assertEqual(default_config()["worktrees"], {"root": ".worktrees"})
+
+    def test_review_max_blocking_rounds_is_a_positive_integer(self) -> None:
+        self.assertEqual(default_config()["review"]["maxBlockingRounds"], 3)
+        for value in (None, 0, -1, True, 1.5, "3"):
+            config = default_config()
+            config["review"]["maxBlockingRounds"] = value
+            with self.assertRaises(ValidationError):
+                validate_config(config)
+
+    def test_legacy_review_config_does_not_create_epic_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wdd = Path(tmp) / ".wdd"
+            wdd.mkdir()
+            config = default_config()
+            del config["review"]["maxBlockingRounds"]
+            save_config(wdd, config)
+            state = new_state("SCOPE-legacy")
+            state["epic"] = "legacy"
+            state["intake"] = {
+                "configure": {
+                    "by": "ivo",
+                    "at": "2026-08-30T00:00:00Z",
+                    "sha256": effective_config_digest(config),
+                }
+            }
+            self.assertIsNone(epic_config_drift(state, wdd))
 
     def test_rejects_empty_worktrees_root(self) -> None:
         config = default_config()

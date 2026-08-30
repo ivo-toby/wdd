@@ -66,6 +66,7 @@ def task_state(
         "headSha": None,
         "pr": None,
         "review": None,
+        "blockingReviewRounds": 0,
         "verification": None,
         "freshness": None,
         "merge": None,
@@ -309,6 +310,15 @@ def _validate_tasks(tasks: Any, *, label: str = "tasks") -> dict[str, Any]:
             value = task.get(field)
             if value is not None and not isinstance(value, dict):
                 raise ValidationError(f"{label}.{task_id}.{field} must be an object or null")
+        blocking_rounds = task.get("blockingReviewRounds", 0)
+        if (
+            not isinstance(blocking_rounds, int)
+            or isinstance(blocking_rounds, bool)
+            or blocking_rounds < 0
+        ):
+            raise ValidationError(
+                f"{label}.{task_id}.blockingReviewRounds must be a non-negative integer"
+            )
         _validate_review_evidence_extras(
             task.get("review"), f"{label}.{task_id}.review", allow_resolved_risk=True
         )

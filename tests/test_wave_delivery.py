@@ -13,7 +13,7 @@ from pathlib import Path
 
 from wave_delivery import leases
 from wave_delivery.cli import main
-from wave_delivery.config import load_config
+from wave_delivery.config import default_config, load_config, save_config
 from wave_delivery.constitution import (
     probe_repository,
     ratification_status,
@@ -1064,6 +1064,55 @@ class ReviewPolicyTests(BaseTest):
         self.assertEqual(task_gate(state, state["tasks"]["TASK-A"]), "needs_fixes")
         with self.assertRaises(IllegalTransition):
             merge_task(store, repo=repo, task_id="TASK-A")
+
+    def test_configured_blocking_review_limit_stops_automatic_rework(self) -> None:
+        repo = self.repository()
+        store = self.scope(repo, self.plan_document(scope={"reviewPolicy": "always"}))
+        result, _ = start_task(store, repo=repo, task_id="TASK-A")
+        for round_number in range(2):
+            self.commit_in(result["worktree"], "src/schema.ts", f"change {round_number}\n")
+            submit_task(store, repo=repo, task_id="TASK-A")
+            record_review(
+                store,
+                task_id="TASK-A",
+                findings=[{"severity": "P1", "summary": "unsafe"}],
+                reviewer="rev",
+                repo=repo,
+            )
+
+        state = store.read()
+        self.assertEqual(state["tasks"]["TASK-A"]["blockingReviewRounds"], 2)
+        limited = bounded_next_actions(state, max_blocking_rounds=2)
+        self.assertNotIn(
+            "TASK-A", [action["task"] for action in limited["actions"]]
+        )
+        blocker = next(item for item in limited["blockers"] if item["task"] == "TASK-A")
+        self.assertEqual(blocker["code"], "review_limit_reached")
+        self.assertEqual(blocker["rounds"], 2)
+        self.assertEqual(blocker["limit"], 2)
+
+        resumed = bounded_next_actions(state, max_blocking_rounds=3)
+        self.assertTrue(
+            any(
+                action["task"] == "TASK-A" and action["action"] == "assign_fix_writer"
+                for action in resumed["actions"]
+            )
+        )
+
+        config = default_config()
+        config["review"]["maxBlockingRounds"] = 2
+        save_config(repo / ".wdd", config)
+        rendered_path = self.root / "state.md"
+        self.assertEqual(
+            main(
+                [
+                    "--state", str(store.path), "render", "--repo", str(repo),
+                    "--output", str(rendered_path),
+                ]
+            ),
+            0,
+        )
+        self.assertIn("Blocked: TASK-A (review_limit_reached)", rendered_path.read_text())
 
     def test_clean_review_then_verification_reaches_merge_ready(self) -> None:
         repo = self.repository()

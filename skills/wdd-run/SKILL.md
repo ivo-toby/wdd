@@ -217,6 +217,11 @@ route around:
   `plan apply --approved-by`). Remedy: `wddctl plan apply --plan plan.json
   --repo . --approved-by NAME` — with the plan file itself unchanged,
   that's a pure re-stamp.
+- **`review_limit_reached`** — the task has reached its configured
+  `review.maxBlockingRounds` after repeated P1/P2 findings. Stop the
+  automatic fix/review loop and ask the user whether to continue. Only after
+  their decision may you raise that config value; then complete the drift
+  remedies `next` reports before dispatching another fix writer.
 
 Relay the blocker to the user in plain language ("a task's brief changed
 after it was approved; I need you to re-approve it before I can keep

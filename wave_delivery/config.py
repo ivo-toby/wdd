@@ -33,7 +33,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "taskPattern": "task/{task-id}",
     },
     "verification": {"commands": [], "unavailableJustification": None},
-    "review": {"policy": "risk_based", "blockingSeverities": ["P1", "P2"]},
+    "review": {
+        "policy": "risk_based",
+        "blockingSeverities": ["P1", "P2"],
+        "maxBlockingRounds": 3,
+    },
     "merge": {"surface": "pr", "mode": "controller", "reconcileEveryNMerges": 3},
     "concurrency": {"maxConcurrent": 3},
     "models": {
@@ -124,6 +128,14 @@ def validate_config(config: dict[str, Any]) -> None:
     _require_string_list(review.get("blockingSeverities"), "review.blockingSeverities")
     _require(all(item in {"P1", "P2", "P3"} for item in review["blockingSeverities"]),
              "review.blockingSeverities entries must be P1, P2, or P3")
+    if "maxBlockingRounds" in review:
+        max_blocking_rounds = review["maxBlockingRounds"]
+        _require(
+            isinstance(max_blocking_rounds, int)
+            and not isinstance(max_blocking_rounds, bool)
+            and max_blocking_rounds >= 1,
+            "review.maxBlockingRounds must be a positive integer",
+        )
 
     merge = config.get("merge")
     _require(isinstance(merge, dict), "merge must be an object")
@@ -268,6 +280,10 @@ def set_value(config: dict[str, Any], dotted: str, value: Any) -> dict[str, Any]
             "ratify gate); resolve each question by setting the path it names instead"
         )
     updated = deepcopy(config)
+    if dotted == "review.maxBlockingRounds":
+        updated.setdefault("review", {}).setdefault(
+            "maxBlockingRounds", DEFAULT_CONFIG["review"]["maxBlockingRounds"]
+        )
     parts = dotted.split(".")
     node: Any = updated
     for part in parts[:-1]:
@@ -698,7 +714,11 @@ def resolve_config_source(layers: dict[str, Any], dotted: str) -> tuple[Any, str
         except ValidationError:
             get_value(layers["defaults"], dotted)  # raises if unknown everywhere
             source = "default"
-    return get_value(layers["effective"], dotted), source
+    try:
+        value = get_value(layers["effective"], dotted)
+    except ValidationError:
+        value = get_value(layers["defaults"], dotted)
+    return value, source
 
 
 def _reject_non_finite(node: Any, path: str = "$") -> None:

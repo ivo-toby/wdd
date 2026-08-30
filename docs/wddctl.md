@@ -409,8 +409,8 @@ copy is a normal brief, not a minimal one that merely passes lint.
 
 Read or write `.wdd/config.json` — every knob `wddctl` (or a dispatching
 agent) mechanically consumes: branching conventions, verification commands,
-review policy, merge surface/mode, concurrency, model aliases, risk rules,
-task provider. The constitution stays prose for humans; this is its
+review policy and review-round cap, merge surface/mode, concurrency, model
+aliases, risk rules, task provider. The constitution stays prose for humans; this is its
 machine-readable counterpart, created by `wddctl init` (see above).
 
 ```sh
@@ -449,6 +449,15 @@ wddctl config set verification.commands '["python3 -m unittest"]'
   ]
 }
 ```
+
+```sh
+wddctl config set review.maxBlockingRounds 3
+```
+
+`review.maxBlockingRounds` is the maximum number of P1/P2 review outcomes a
+task can receive before `next` stops automatically assigning another fix
+writer. The default is `3`. Raising it is an explicit human decision; apply
+the drift remedies `next` reports before the task resumes.
 
 ```sh
 wddctl config set models '{"planning": null, "implementation": {"default": null, "highRisk": null}, "review": null}'
@@ -2694,6 +2703,11 @@ Review is required when `scope.reviewPolicy` is `always`, or when it's
 `risk_based` and the task's `risk` is `high`; under `none`, or `risk_based`
 with `risk: normal`, review is skipped and `submit` goes straight to
 `in_progress` awaiting verification.
+
+Repeated blocking reviews are capped by `review.maxBlockingRounds` (default
+`3`). Once a task reaches that cap, `next` emits `review_limit_reached` rather
+than assigning another fix writer. A human must explicitly raise the cap to
+continue the task.
 
 Evidence is pinned to the task's head SHA. Any new commit (a `refresh`, or a
 re-`submit`) invalidates both review and verification — the task falls back

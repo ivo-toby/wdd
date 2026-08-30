@@ -829,6 +829,7 @@ class LegacyConfigDefaultHydrationTest(unittest.TestCase):
         config = default_config()
         del config["runners"]
         del config["worktrees"]
+        del config["review"]["maxBlockingRounds"]
         return _wdd_with_config(tmp, config)
 
     def test_runners_resolves_to_default_without_crashing(self) -> None:
@@ -847,6 +848,15 @@ class LegacyConfigDefaultHydrationTest(unittest.TestCase):
             value, source = resolve_config_source(layers, "worktrees.root")
             self.assertEqual(value, ".worktrees")
             self.assertEqual(source, "default")
+
+    def test_review_limit_resolves_to_default_without_changing_effective_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wdd = self._legacy_wdd(tmp)
+            layers = load_layers(wdd, None)
+            value, source = resolve_config_source(layers, "review.maxBlockingRounds")
+            self.assertEqual(value, 3)
+            self.assertEqual(source, "default")
+            self.assertNotIn("maxBlockingRounds", layers["effective"]["review"])
 
     def test_global_layer_itself_stays_unhydrated(self) -> None:
         # 'global' must stay the raw, un-hydrated config -- only 'effective'
